@@ -1,0 +1,882 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Air hockey</title>
+<meta name="claude:search" content="A top-down air hockey game played on a glossy white arcade table with yellow rails. Play against the computer at easy, medium or hard, or against a friend on the same screen. Works with mouse, touch and keyboard, and a match runs to 3, 5 or 7 goals.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sansita:ital,wght@0,400;0,700;1,800&display=swap">
+<style>
+  :root {
+    color-scheme: light;
+    --floor: #08766b;
+    --rail: #ffc21a;
+    --red: #d62828;
+    --red-dark: #a81b1f;
+    --blue: #1a49c4;
+    --ink: #20242b;
+    --plate: #fffdf6;
+    --line: #d9d5c7;
+    --font: "Sansita", "Trebuchet MS", "Gill Sans", "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
+  body {
+    background: var(--floor); color: var(--ink);
+    font: 400 16px/1.35 var(--font);
+    -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  #stage { position: relative; width: 100%; height: 100%; overflow: hidden; }
+  canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+  #play { touch-action: none; }
+  #stage.live #play { cursor: none; }
+
+  button { font: inherit; color: inherit; border: 0; margin: 0; cursor: pointer; touch-action: manipulation; }
+  button:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+
+  .key {
+    position: absolute; width: 44px; height: 44px; padding: 0; border-radius: 50%;
+    display: grid; place-items: center; background: var(--plate);
+    box-shadow: inset 0 -3px 0 #d8d2bd, 1px 3px 4px rgba(90, 55, 0, .45);
+  }
+  .key:hover { background: #fff; }
+  .key:active { box-shadow: inset 0 2px 0 #d8d2bd; }
+  .key svg { width: 22px; height: 22px; display: block; }
+  .key:disabled { cursor: default; }
+  .key:disabled svg { opacity: .35; }
+
+  .panel {
+    position: absolute; left: var(--cx, 50%); top: var(--cy, 50%); transform: translate(-50%, -50%);
+    width: 324px; max-width: min(100% - 32px, var(--pw, 324px)); max-height: calc(100% - 16px); overflow: auto;
+    padding: 16px 18px 18px; border-radius: 22px; background: var(--plate);
+    box-shadow: 0 0 0 1px rgba(32, 36, 43, .08), 5px 10px 24px rgba(20, 30, 50, .36);
+  }
+  .panel h1, .panel h2 { margin: 0 0 10px; font-style: italic; font-weight: 800; line-height: 1.05; text-wrap: balance; }
+  .panel h1 { font-size: 38px; }
+  .panel h2 { font-size: 34px; }
+  .panel p { margin: 12px 0 14px; font-size: 15px; text-wrap: pretty; }
+  .row { display: flex; align-items: center; gap: 10px; margin-top: 8px; min-height: 44px; }
+  .row > span { flex: 0 0 66px; font-size: 15px; }
+  .seg { flex: 1; display: flex; border-radius: 12px; background: #ebe7da; }
+  .seg button {
+    flex: 1 1 auto; min-width: 44px; min-height: 44px; padding: 0 6px; border-radius: 12px;
+    background: transparent; font-size: 16px;
+  }
+  .seg button:hover { background: #ded9c8; }
+  .seg button[aria-pressed="true"] { background: var(--blue); color: #fff; font-weight: 700; }
+    .big {
+    display: block; width: 100%; min-height: 50px; border-radius: 14px; font-size: 20px; font-weight: 700;
+    background: var(--red); color: #fff; box-shadow: inset 0 -4px 0 var(--red-dark);
+  }
+  .big:hover { background: #e23434; }
+  .big:active { box-shadow: inset 0 3px 0 var(--red-dark); }
+  .pair { display: flex; gap: 10px; margin-top: 10px; }
+  .pair button { flex: 1; min-height: 46px; border-radius: 14px; background: #ebe7da; font-size: 16px; }
+  .pair button:hover { background: #ded9c8; }
+  .panel.small { width: 290px; }
+  .panel.small h2.red { color: var(--red); }
+  .panel.small h2.blue { color: var(--blue); }
+  .panel.small p { margin: 0 0 14px; font-size: 16px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
+</head>
+<body>
+<main id="stage">
+  <canvas id="table" aria-hidden="true"></canvas>
+  <canvas id="play" role="img" aria-label="Air hockey table seen from above"></canvas>
+
+  <button class="key" id="btnPause" aria-label="Pause" title="Pause (P)">
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="4" width="5" height="16" rx="1.5"/><rect x="14" y="4" width="5" height="16" rx="1.5"/></svg>
+  </button>
+  <button class="key" id="btnSound" aria-label="Sound" aria-pressed="true" title="Sound (M)">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 9.5v5h3.5L12 19V5L7.5 9.5z" fill="currentColor"/>
+      <path class="on" d="M15.5 9a4 4 0 0 1 0 6M18.3 6.5a8 8 0 0 1 0 11"/>
+      <path class="offmark" d="M16 9.5l5 5M21 9.5l-5 5"/>
+    </svg>
+  </button>
+
+  <section class="panel" id="menu" aria-labelledby="menuTitle">
+    <h1 id="menuTitle">Air hockey</h1>
+    <div class="row" role="group" aria-label="Opponent"><span>Against</span>
+      <div class="seg" data-set="mode"><button data-v="cpu">Computer</button><button data-v="two">A friend</button></div></div>
+    <div class="row" role="group" aria-label="Computer skill" id="rowLevel"><span>Skill</span>
+      <div class="seg" data-set="level"><button data-v="easy">Easy</button><button data-v="medium">Medium</button><button data-v="hard">Hard</button></div></div>
+    <div class="row" role="group" aria-label="Goals to win"><span>First to</span>
+      <div class="seg" data-set="target"><button data-v="3">3</button><button data-v="5">5</button><button data-v="7">7</button></div></div>
+    <p id="how"></p>
+    <button class="big" id="btnPlay">Play</button>
+  </section>
+
+  <section class="panel small" id="paused" aria-labelledby="pausedTitle" hidden>
+    <h2 id="pausedTitle">Paused</h2>
+    <p id="pausedText"></p>
+    <button class="big" id="btnResume">Resume</button>
+    <div class="pair"><button id="btnRestart">Restart</button><button class="toMenu">Menu</button></div>
+  </section>
+
+  <section class="panel small" id="over" aria-labelledby="overTitle" hidden>
+    <h2 id="overTitle"></h2>
+    <p id="overText"></p>
+    <button class="big" id="btnAgain">Play again</button>
+    <div class="pair"><button class="toMenu">Menu</button></div>
+  </section>
+
+  <div class="sr" id="live" role="status"></div>
+</main>
+
+<script src="engine.js"></script>
+<script>
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const { C } = AirHockey;
+const { W, H, GOAL_W, PUCK_R, MALLET_R, CORNER_R } = C;
+const RAIL = 46;                       // rail thickness in world units
+const OW = W + RAIL * 2, OH = H + RAIL * 2;
+const COL = {
+  floor: '#08766b', floor2: '#0b8175',
+  rail: '#ffc21a', railLight: '#ffe07a', railDark: '#c98500',
+  red: '#d62828', blue: '#1a49c4', ink: '#20242b', plate: '#fffdf6'
+};
+const TEAM = [COL.red, COL.blue];
+const FONT = '"Sansita", "Trebuchet MS", "Gill Sans", "Segoe UI", sans-serif';
+const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
+const calm = () => motionQuery.matches;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+const stage = $('stage'), tableCv = $('table'), playCv = $('play');
+const tctx = tableCv.getContext('2d'), ctx = playCv.getContext('2d');
+
+/* ---------- settings ---------- */
+const settings = { mode: 'cpu', level: 'medium', target: 7, sound: true };
+const VALID = { mode: ['cpu', 'two'], level: ['easy', 'medium', 'hard'], target: [3, 5, 7], sound: [true, false] };
+function takeSettings(o) {
+  if (!o || typeof o !== 'object') return;
+  for (const k in VALID) if (VALID[k].includes(o[k])) settings[k] = o[k];
+}
+function save() { try { localStorage.setItem('airhockey', JSON.stringify(settings)); } catch (e) {} }
+
+/* ---------- match state ---------- */
+let g, screen = 'menu';                // menu | match | over
+let shown = [0, 0];                    // scores on the cards
+const flip = [1, 1], flipFrom = [0, 0];// card flip progress
+let ramp = 1;                          // eases time back in after a pause
+function newGame() {
+  g = AirHockey.create({ mode: settings.mode, level: settings.level, target: settings.target });
+  window.__game = g;
+  shown = [0, 0]; flip[0] = flip[1] = 1;
+  clearEffects(); touches.clear(); resetKeys();
+}
+const names = () => settings.mode === 'cpu' ? ['You', 'Computer'] : ['Red', 'Blue'];
+
+/* ---------- layout ---------- */
+const L = {};                          // everything in CSS pixels
+function layout() {
+  const vw = stage.clientWidth, vh = stage.clientHeight;
+  if (!vw || !vh) return;
+  const dpr = clamp(window.devicePixelRatio || 1, 1, 3), m = 8;
+  const sideW = 104, sideH = 342;
+  const spareTop = vh - m * 2 - (vw - m * 2) / OW * OH;
+  const topH = clamp(spareTop, 92, 112);
+  const sTop = Math.min((vw - m * 2) / OW, (vh - m * 2 - topH) / OH);
+  const sSide = Math.min((vw - m * 2 - sideW) / OW, (vh - m * 2) / OH);
+  const side = sSide >= sTop;
+  const s = Math.max(0.1, side ? sSide : sTop);
+  const tw = OW * s, th = OH * s;
+  let tx, ty, con, beside = false;
+  if (side) {
+    tx = (vw - tw - sideW) / 2; ty = (vh - th) / 2;
+    // on a short, wide screen the table moves over so the panel can sit beside it
+    beside = vh < 480 && vw > 640;
+    if (beside) tx = clamp(tx, 330, Math.max(tx, vw - tw - sideW - m));
+    const h = Math.min(sideH, th - 20);
+    con = { x: tx + tw - 14, y: ty + (th - h) / 2, w: sideW + 14, h };
+  } else {
+    tx = (vw - tw) / 2; ty = (vh - th - topH) * 0.42 + topH;
+    const w = clamp(tw - 56, Math.min(276, vw - 24), 330);
+    con = { x: tx + (tw - w) / 2, y: ty - topH, w, h: topH + 14 };
+  }
+  Object.assign(L, { vw, vh, dpr, s, side, tx, ty, tw, th, con, ox: tx + RAIL * s, oy: ty + RAIL * s });
+
+  // score cards: index 0 = red (bottom / right), 1 = blue (top / left)
+  if (side) {
+    const cw = 68, ch = 74, cx = con.x + 14 + sideW / 2 - 4, pad = 14;
+    L.cards = [
+      { x: cx - cw / 2, y: con.y + con.h - pad - ch, w: cw, h: ch, lx: cx, ly: con.y + con.h - pad - ch - 14 },
+      { x: cx - cw / 2, y: con.y + pad, w: cw, h: ch, lx: cx, ly: con.y + pad + ch + 15 }
+    ];
+    place($('btnPause'), cx - 22, con.y + con.h / 2 - 48);
+    place($('btnSound'), cx - 22, con.y + con.h / 2 + 4);
+  } else {
+    const cw = con.w < 300 ? 62 : 70, ch = topH - 36, y = con.y + 11, px = 14;
+    L.cards = [
+      { x: con.x + con.w - px - cw, y, w: cw, h: ch, lx: con.x + con.w - px - cw / 2, ly: y + ch + 14 },
+      { x: con.x + px, y, w: cw, h: ch, lx: con.x + px + cw / 2, ly: y + ch + 14 }
+    ];
+    const cx = con.x + con.w / 2, by = con.y + topH / 2 - 22;
+    place($('btnPause'), cx - 50, by);
+    place($('btnSound'), cx + 6, by);
+  }
+  stage.style.setProperty('--cx', (beside ? tx - 164 : L.ox + W * s / 2) + 'px');
+  stage.style.setProperty('--pw', Math.max(296, W * s - 20) + 'px');
+  // keep the panel centred on the table, but never off the screen
+  stage.style.setProperty('--cy', (vh < 480 ? vh / 2 : L.oy + H * s / 2) + 'px');
+
+  for (const cv of [tableCv, playCv]) { cv.width = Math.round(vw * dpr); cv.height = Math.round(vh * dpr); }
+  makeSprites();
+  drawTable();
+}
+function place(el, x, y) { el.style.left = x + 'px'; el.style.top = y + 'px'; }
+
+/* ---------- static table (drawn once per resize) ---------- */
+function rr(c, x, y, w, h, r) { c.beginPath(); c.roundRect(x, y, w, h, r); }
+
+function drawTable() {
+  const c = tctx, { vw, vh, dpr, s, tx, ty, tw, th, con, side } = L;
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.fillStyle = COL.floor; c.fillRect(0, 0, vw, vh);
+  drawCarpet(c, vw, vh);
+
+  const outerR = 92 * s, conR = 22;
+  const body = (grow = 0) => {
+    const p = new Path2D();
+    p.roundRect(tx - grow, ty - grow, tw + grow * 2, th + grow * 2, outerR + grow);
+    p.roundRect(con.x - grow, con.y - grow, con.w + grow * 2, con.h + grow * 2, conR + grow);
+    return p;
+  };
+  // cast shadow on the floor, light from the upper left
+  c.save();
+  c.shadowColor = 'rgba(0,38,34,.55)'; c.shadowBlur = 26 * dpr;
+  c.shadowOffsetX = 9 * dpr; c.shadowOffsetY = 15 * dpr;
+  c.fillStyle = COL.railDark; c.fill(body());
+  c.restore();
+  // outer skirt then the lit top face
+  c.fillStyle = COL.railDark; c.fill(body());
+  c.save();
+  c.clip(body());
+  c.translate(-1.5, -3);
+  c.fillStyle = COL.railLight; c.fill(body());
+  c.translate(1.5, 2.2);
+  c.fillStyle = COL.rail; c.fill(body(-1));
+  c.restore();
+
+  // seam where the console meets the table
+  c.strokeStyle = 'rgba(150,92,0,.45)'; c.lineWidth = 1.5;
+  c.beginPath();
+  if (side) { c.moveTo(tx + tw - 1, con.y + 10); c.lineTo(tx + tw - 1, con.y + con.h - 10); }
+  else { c.moveTo(con.x + 10, ty + 1); c.lineTo(con.x + con.w - 10, ty + 1); }
+  c.stroke();
+
+  // world units from here
+  c.setTransform(dpr * s, 0, 0, dpr * s, L.ox * dpr, L.oy * dpr);
+
+  // rounded crown along the rails: a light line and a shade line
+  c.lineWidth = 5; c.strokeStyle = 'rgba(255,240,180,.9)';
+  rr(c, -RAIL * .6, -RAIL * .6, W + RAIL * 1.2, H + RAIL * 1.2, CORNER_R + RAIL * .55); c.stroke();
+  c.lineWidth = 9; c.strokeStyle = 'rgba(214,140,0,.55)';
+  rr(c, -9, -9, W + 18, H + 18, CORNER_R + 9); c.stroke();
+
+  drawField(c);
+  drawGoal(c, 0); drawGoal(c, 1);
+  drawFittings(c);
+}
+
+function drawCarpet(c, vw, vh) {
+  // big tone-on-tone cut shapes, as on an arcade floor
+  let n = 7; const rnd = () => (n = (n * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 40; i++) rnd();
+  const step = 170;
+  c.save();
+  c.fillStyle = c.strokeStyle = COL.floor2; c.lineCap = 'round'; c.lineJoin = 'round'; c.lineWidth = 15;
+  for (let y = step / 3, r = 0; y < vh + step; y += step * .8, r++) {
+    for (let x = (r % 2) * step / 2; x < vw + step; x += step) {
+      const k = Math.floor(rnd() * 4);
+      c.save(); c.translate(x + rnd() * 30, y + rnd() * 30); c.rotate(rnd() * 6.28);
+      c.beginPath();
+      if (k === 0) { c.arc(0, 0, 30, 0, Math.PI); c.stroke(); }
+      else if (k === 1) { c.moveTo(-30, 24); c.lineTo(0, -28); c.lineTo(30, 24); c.closePath(); c.fill(); }
+      else if (k === 2) { c.arc(0, 0, 21, 0, 7); c.fill(); }
+      else { c.moveTo(-46, 0); c.lineTo(-20, -20); c.lineTo(6, 8); c.lineTo(34, -14); c.stroke(); }
+      c.restore();
+    }
+  }
+  c.restore();
+}
+
+function fieldPath(c) { rr(c, 0, 0, W, H, CORNER_R); }
+
+function drawField(c) {
+  c.save();
+  fieldPath(c); c.fillStyle = '#f8fafc'; c.fill(); c.clip();
+  let gr = c.createLinearGradient(0, 0, W, H);
+  gr.addColorStop(0, '#ffffff'); gr.addColorStop(.55, '#f7f9fc'); gr.addColorStop(1, '#e6ebf2');
+  c.fillStyle = gr; c.fillRect(0, 0, W, H);
+
+  // printed markings
+  const cx = W / 2, cy = H / 2;
+  for (const p of [0, 1]) {
+    const y = p ? 0 : H;
+    c.fillStyle = p ? 'rgba(26,73,196,.14)' : 'rgba(214,40,40,.14)';
+    c.beginPath(); c.arc(cx, y, GOAL_W / 2 + 30, 0, 7); c.fill();
+    c.strokeStyle = TEAM[p]; c.lineWidth = 9; c.stroke();
+    // zone line
+    const zy = p ? H * .29 : H * .71;
+    c.fillStyle = TEAM[p]; c.fillRect(0, zy - 4, W, 8);
+    // face-off rings
+    for (const fx of [W * .2, W * .8]) {
+      const fy = p ? H * .385 : H * .615;
+      c.beginPath(); c.arc(fx, fy, 34, 0, 7); c.lineWidth = 6; c.stroke();
+      c.beginPath(); c.arc(fx, fy, 8, 0, 7); c.fill();
+    }
+  }
+  c.fillStyle = COL.red; c.fillRect(0, cy - 8, W, 16);
+  c.beginPath(); c.arc(cx, cy, 96, 0, 7); c.fillStyle = '#f9fbfd'; c.fill();
+  c.strokeStyle = COL.blue; c.lineWidth = 13; c.stroke();
+  c.fillStyle = COL.red; c.fillRect(cx - 90, cy - 8, 180, 16);
+  c.beginPath(); c.arc(cx, cy, 24, 0, 7); c.fillStyle = COL.blue; c.fill();
+
+  // air holes, drilled through paint and all
+  const pitch = 20, nx = Math.floor(W / pitch), ny = H / pitch;
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const x = (i + .5) * pitch, y = (j + .5) * pitch;
+    c.fillStyle = 'rgba(255,255,255,.9)'; c.beginPath(); c.arc(x + .8, y + .8, 1.9, 0, 7); c.fill();
+    c.fillStyle = 'rgba(62,78,100,.62)'; c.beginPath(); c.arc(x, y, 1.6, 0, 7); c.fill();
+  }
+
+  // gloss: soft reflections of two ceiling lights
+  c.save();
+  c.translate(cx, cy); c.rotate(-.5);
+  for (const [y, h, a] of [[-370, 210, .34], [-140, 60, .26], [230, 260, .22]]) {
+    gr = c.createLinearGradient(0, y, 0, y + h);
+    gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(.4, `rgba(255,255,255,${a})`);
+    gr.addColorStop(.6, `rgba(255,255,255,${a})`); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = gr; c.fillRect(-900, y, 1800, h);
+  }
+  c.restore();
+
+  // the rail's shadow falling onto the surface
+  const k = L.s * L.dpr;
+  c.shadowColor = 'rgba(35,48,75,.5)'; c.shadowBlur = 20 * k; c.shadowOffsetX = 9 * k; c.shadowOffsetY = 14 * k;
+  c.fillStyle = '#000';
+  c.beginPath(); c.rect(-200, -200, W + 400, H + 400); c.roundRect(0, 0, W, H, CORNER_R); c.fill('evenodd');
+  c.restore();
+
+  // bumper lip
+  c.lineWidth = 7; c.strokeStyle = '#a86f00'; rr(c, -3.5, -3.5, W + 7, H + 7, CORNER_R + 3.5); c.stroke();
+  c.lineWidth = 2.5; c.strokeStyle = 'rgba(255,232,150,.95)'; rr(c, -7, -7, W + 14, H + 14, CORNER_R + 7); c.stroke();
+}
+
+const SLOT = 31;                       // slot depth behind the goal line
+function drawGoal(c, p) {
+  const x = (W - GOAL_W) / 2, y = p ? -SLOT : H;
+  c.save();
+  // coloured surround
+  c.fillStyle = TEAM[p];
+  rr(c, x - 13, p ? y - 7 : y - 1, GOAL_W + 26, SLOT + 8, p ? [14, 14, 4, 4] : [4, 4, 14, 14]); c.fill();
+  c.strokeStyle = 'rgba(255,255,255,.4)'; c.lineWidth = 2; c.stroke();
+  // the slot itself
+  const gr = c.createLinearGradient(0, y, 0, y + SLOT);
+  gr.addColorStop(0, '#0c0e12'); gr.addColorStop(1, '#2d333d');
+  c.fillStyle = gr;
+  rr(c, x, p ? y : y - 3, GOAL_W, SLOT + 3, p ? [9, 9, 0, 0] : [0, 0, 9, 9]); c.fill();
+  // goal line plate
+  c.fillStyle = '#aeb6c1'; c.fillRect(x, p ? -3 : H - 1, GOAL_W, 4);
+  // posts
+  for (const px of [x, x + GOAL_W]) {
+    const py = p ? -4 : H + 4;
+    c.fillStyle = '#6d7683'; c.beginPath(); c.arc(px + 1, py + 1.5, 8, 0, 7); c.fill();
+    c.fillStyle = '#dfe4ea'; c.beginPath(); c.arc(px, py, 7, 0, 7); c.fill();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(px - 2, py - 2, 2.6, 0, 7); c.fill();
+  }
+  c.restore();
+}
+
+function drawFittings(c) {
+  // bolts through the rails, and the joint plates at half way
+  const m = -RAIL / 2;
+  const bolt = (x, y) => {
+    c.fillStyle = 'rgba(130,78,0,.55)'; c.beginPath(); c.arc(x + 1.5, y + 2, 8, 0, 7); c.fill();
+    c.fillStyle = '#d5dae1'; c.beginPath(); c.arc(x, y, 7, 0, 7); c.fill();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(x - 1.6, y - 1.8, 3.4, 0, 7); c.fill();
+    c.strokeStyle = '#68717e'; c.lineWidth = 2; c.beginPath(); c.moveTo(x - 3.6, y + 3); c.lineTo(x + 3.6, y - 3); c.stroke();
+  };
+  for (const y of [H * .17, H * .335, H * .665, H * .83]) { bolt(m, y); bolt(W - m, y); }
+  for (const y of [m, H - m]) { bolt(W * .13, y); bolt(W * .87, y); }
+}
+
+/* ---------- sprites ---------- */
+const sprites = {};
+function sprite(half, draw) {
+  const k = L.s * L.dpr, cv = document.createElement('canvas');
+  cv.width = cv.height = Math.ceil(half * 2 * k);
+  const c = cv.getContext('2d'); c.setTransform(k, 0, 0, k, cv.width / 2, cv.height / 2);
+  draw(c); return { cv, half: cv.width / 2 / k };
+}
+const disc = (c, x, y, r, f) => { c.fillStyle = f; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); };
+function softShadow(r, a) {
+  return sprite(r * 1.5, c => {
+    const gr = c.createRadialGradient(0, 0, r * .72, 0, 0, r * 1.22);
+    gr.addColorStop(0, `rgba(28,40,66,${a})`); gr.addColorStop(.5, `rgba(28,40,66,${a * .5})`); gr.addColorStop(1, 'rgba(28,40,66,0)');
+    disc(c, 0, 0, r * 1.3, gr);
+  });
+}
+function lit(c, x, y, r, a, b, d) {    // convex plastic, light from the upper left
+  const gr = c.createRadialGradient(x - r * .42, y - r * .5, r * .08, x, y, r * 1.05);
+  gr.addColorStop(0, a); gr.addColorStop(.5, b); gr.addColorStop(1, d); return gr;
+}
+function makeSprites() {
+  const tones = [['#ff8a7d', '#dc2f2f', '#8f1218', '#b51f24'], ['#86aaff', '#2556d8', '#0d2b82', '#173da6']];
+  sprites.mallet = tones.map(([hi, mid, lo, well]) => sprite(MALLET_R + 2, c => {
+    const R = MALLET_R;
+    disc(c, 0, 0, R, lo);
+    disc(c, -.4, -.8, R - 1.4, mid);
+    // outer flange: light on the upper left, dark at lower right
+    let gr = c.createLinearGradient(-R * .7, -R * .7, R * .7, R * .7);
+    gr.addColorStop(0, hi); gr.addColorStop(.45, mid); gr.addColorStop(1, lo);
+    c.strokeStyle = gr; c.lineWidth = 6; c.beginPath(); c.arc(0, 0, R - 4.5, 0, 7); c.stroke();
+    // recessed well: lit the other way round
+    gr = c.createLinearGradient(-R * .6, -R * .6, R * .6, R * .6);
+    gr.addColorStop(0, lo); gr.addColorStop(.5, well); gr.addColorStop(1, mid);
+    disc(c, 0, 0, R - 10, gr);
+    // knob's shadow, then the knob
+    c.save(); c.beginPath(); c.arc(0, 0, R - 10, 0, 7); c.clip();
+    const sh = c.createRadialGradient(5, 8, 12, 5, 8, 27);
+    sh.addColorStop(0, 'rgba(0,0,20,.55)'); sh.addColorStop(1, 'rgba(0,0,20,0)');
+    disc(c, 5, 8, 27, sh); c.restore();
+    disc(c, 0, 0, 20.5, lo);
+    disc(c, -.6, -.9, 19.6, lit(c, 0, 0, 20, hi, mid, well));
+    disc(c, 0, 0, 12.5, lit(c, 3, 4, 14, mid, mid, hi));
+    c.save(); c.rotate(-.75);
+    c.fillStyle = 'rgba(255,255,255,.85)'; c.beginPath(); c.ellipse(0, -14.8, 6.2, 2.3, 0, 0, 7); c.fill(); c.restore();
+    c.strokeStyle = 'rgba(255,255,255,.62)'; c.lineWidth = 2.2; c.lineCap = 'round';
+    c.beginPath(); c.arc(0, 0, R - 4.2, Math.PI * 1.08, Math.PI * 1.42); c.stroke();
+  }));
+  sprites.puck = sprite(PUCK_R + 2, c => {
+    const R = PUCK_R;
+    disc(c, 0, 0, R, '#0e1014');
+    disc(c, -.3, -.7, R - 1, '#3b424e');
+    let gr = c.createLinearGradient(-R * .7, -R * .7, R * .7, R * .7);
+    gr.addColorStop(0, '#8a94a3'); gr.addColorStop(.4, '#3a414c'); gr.addColorStop(1, '#14171c');
+    c.strokeStyle = gr; c.lineWidth = 3.4; c.beginPath(); c.arc(0, 0, R - 2.4, 0, 7); c.stroke();
+    disc(c, 0, 0, R - 5.5, '#242932');
+    c.strokeStyle = COL.rail; c.lineWidth = 4; c.beginPath(); c.arc(0, 0, R - 11, 0, 7); c.stroke();
+    c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = 1.7; c.lineCap = 'round';
+    c.beginPath(); c.arc(0, 0, R - 2.6, Math.PI * 1.06, Math.PI * 1.45); c.stroke();
+  });
+  sprites.mShadow = softShadow(MALLET_R, .5);
+  sprites.pShadow = softShadow(PUCK_R, .5);
+}
+const stamp = (sp, x, y, k = 1) => ctx.drawImage(sp.cv, x - sp.half * k, y - sp.half * k, sp.half * 2 * k, sp.half * 2 * k);
+
+/* ---------- effects ---------- */
+let bits = [], rings = [], trail = [], sink = null, cheer = null, shake = 0;
+function clearEffects() { bits = []; rings = []; trail = []; sink = cheer = null; shake = 0; }
+function sparks(x, y, n, colours, power, life = .4) {
+  if (calm()) return;
+  for (let i = 0; i < n && bits.length < 220; i++) {
+    const a = Math.random() * 6.283, v = power * (.3 + Math.random() * .7);
+    bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: Math.random() * 6, vr: (Math.random() - .5) * 18,
+      t: 0, life: life * (.6 + Math.random() * .6), c: colours[i % colours.length], w: 5 + Math.random() * 6 });
+  }
+}
+const knock = { t: 0, x: 0, y: 0 };
+function onEvent(e) {
+  const k = e.speed ? clamp(e.speed / C.MAX_SPEED, 0, 1) : 0;
+  if (e.type === 'wall') {
+    // a puck squeezed against a rail rattles very fast: let only the first knock through
+    const now = performance.now(), rattle = now - knock.t < 110 && Math.hypot(e.x - knock.x, e.y - knock.y) < 30;
+    knock.t = now; knock.x = e.x; knock.y = e.y;
+    if (rattle) return;
+    sfx.wall(k); if (e.speed > 500) sparks(e.x, e.y, Math.round(2 + k * 7), [COL.rail, COL.railDark], 120 + 330 * k, .3);
+  } else if (e.type === 'post') {
+    sfx.post(k); sparks(e.x, e.y, 7, ['#8d96a3', '#c3cad3'], 330, .3);
+  } else if (e.type === 'mallet') {
+    sfx.mallet(k, e.player);
+    if (e.speed > 350) {
+      rings.push({ x: e.x, y: e.y, t: 0, c: TEAM[e.player], k });
+      sparks(e.x, e.y, Math.round(k * 11), [TEAM[e.player], COL.ink], 140 + 420 * k, .32);
+    }
+  } else if (e.type === 'goal') {
+    sfx.goal(e.player === 0 || settings.mode === 'two');
+    const top = e.y < H / 2, gx = clamp(e.x, (W - GOAL_W) / 2 + PUCK_R, (W + GOAL_W) / 2 - PUCK_R);
+    sink = { x: gx, top, t: 0 };
+    cheer = { t: 0, player: e.player };
+    trail = [];
+    if (!calm()) { shake = 1; }
+    if (!calm()) for (let i = 0; i < 90; i++) {
+      const a = (top ? 1 : -1) * (.25 + Math.random() * 2.64), v = 260 + Math.random() * 900;
+      bits.push({ x: gx, y: top ? 6 : H - 6, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: Math.random() * 6, vr: (Math.random() - .5) * 20,
+        t: 0, life: .7 + Math.random() * .7, c: [TEAM[e.player], TEAM[e.player], COL.rail, '#ffffff'][i % 4], w: 8 + Math.random() * 9 });
+    }
+    const n = names();
+    $('live').textContent = `Goal. ${n[0]} ${g.state.score[0]}, ${n[1]} ${g.state.score[1]}.`;
+  } else if (e.type === 'nudge') {
+    rings.push({ x: e.x, y: e.y, t: 0, c: '#8d99ab', k: .4 });
+  } else if (e.type === 'serve') { trail = []; sfx.serve(); }
+  else if (e.type === 'over') { sfx.over(e.winner === 0 || settings.mode === 'two'); }
+}
+
+/* ---------- drawing each frame ---------- */
+function clipField() {
+  const x = (W - GOAL_W) / 2;
+  ctx.beginPath(); ctx.roundRect(0, 0, W, H, CORNER_R); ctx.rect(x, -SLOT, GOAL_W, SLOT + 1); ctx.rect(x, H - 1, GOAL_W, SLOT + 1); ctx.clip();
+}
+function draw(dt) {
+  const { s, dpr, ox, oy, vw, vh } = L, st = g.state;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, vw, vh);
+  drawScores(dt);
+
+  ctx.setTransform(dpr * s, 0, 0, dpr * s, ox * dpr, oy * dpr);
+  ctx.save(); clipField();
+
+  // lamp in the goal that was just scored in
+  if (sink) {
+    const a = clamp(1 - sink.t / 1.1, 0, 1), y = sink.top ? 0 : H;
+    const gr = ctx.createRadialGradient(W / 2, y, 30, W / 2, y, 330);
+    const col = cheer && cheer.player === 1 ? '26,73,196' : '214,40,40';
+    gr.addColorStop(0, `rgba(${col},${.5 * a})`); gr.addColorStop(1, `rgba(${col},0)`);
+    ctx.fillStyle = gr; ctx.fillRect(0, sink.top ? -SLOT : H - 330, W, 330 + SLOT);
+  }
+
+  // puck trail
+  const p = st.puck, live = p.visible && !sink;
+  if (trail.length > 2 && !calm()) {
+    for (let i = 1; i < trail.length; i++) {
+      const a = trail[i - 1], b = trail[i], k = i / trail.length;
+      ctx.strokeStyle = `rgba(32,46,78,${.2 * k * k})`; ctx.lineWidth = PUCK_R * 1.7 * k; ctx.lineCap = 'butt';
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+  }
+  for (const r of rings) {
+    const k = r.t / .3;
+    ctx.globalAlpha = (1 - k) * .7; ctx.strokeStyle = r.c; ctx.lineWidth = 7 * (1 - k) + 1;
+    ctx.beginPath(); ctx.arc(r.x, r.y, 12 + 46 * (r.k * .7 + .3) * Math.sqrt(k), 0, 7); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
+  // shadows first so nothing shades what sits above it
+  if (live) stamp(sprites.pShadow, p.x + 4, p.y + 6);
+  st.mallets.forEach(m => stamp(sprites.mShadow, m.x + 8, m.y + 12));
+
+  if (live) {
+    if (st.phase === 'serve' && screen === 'match') {
+      ctx.strokeStyle = TEAM[st.serveTo]; ctx.lineWidth = 6; ctx.lineCap = 'round';
+      const f = clamp(st.timer / .8, 0, 1);
+      ctx.beginPath(); ctx.arc(p.x, p.y, PUCK_R + 12, -Math.PI / 2, -Math.PI / 2 + f * 6.283); ctx.stroke();
+    }
+    stamp(sprites.puck, p.x, p.y);
+  } else if (sink && sink.t < .3) {      // drops away into the slot
+    const k = sink.t / .3, y0 = sink.top ? 4 : H - 4;
+    ctx.globalAlpha = 1 - k * k; stamp(sprites.puck, sink.x, y0 + (sink.top ? -1 : 1) * 34 * k, 1 - .25 * k); ctx.globalAlpha = 1;
+  }
+  st.mallets.forEach((m, i) => stamp(sprites.mallet[i], m.x, m.y));
+  ctx.restore();
+
+  for (const b of bits) {
+    const k = b.t / b.life;
+    ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.r); ctx.globalAlpha = 1 - k * k; ctx.fillStyle = b.c;
+    ctx.fillRect(-b.w / 2, -b.w * .3, b.w, b.w * .6); ctx.restore();
+  }
+
+  if (cheer && screen === 'match') {
+    const t = cheer.t, k = calm() ? 1 : clamp(t / .22, 0, 1), pop = 1 + .7 * Math.pow(1 - k, 2) * Math.cos(k * 5);
+    ctx.save(); ctx.translate(W / 2, H / 2); ctx.rotate(-.07); ctx.scale(pop, pop);
+    ctx.globalAlpha = clamp((1.15 - t) / .25, 0, 1) * clamp(k * 3, 0, 1);
+    ctx.font = `italic 800 190px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    ctx.fillStyle = 'rgba(20,30,55,.3)'; ctx.fillText('Goal!', 8, 14);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 26; ctx.strokeText('Goal!', 0, 0);
+    ctx.fillStyle = TEAM[cheer.player]; ctx.fillText('Goal!', 0, 0);
+    ctx.restore();
+  }
+}
+
+function drawScores(dt) {
+  const n = names(), st = g.state;
+  for (const i of [0, 1]) {
+    if (st.score[i] !== shown[i]) { flipFrom[i] = shown[i]; shown[i] = st.score[i]; flip[i] = calm() ? 1 : 0; }
+    flip[i] = Math.min(1, flip[i] + dt / .38);
+    const c = L.cards[i], q = flip[i];
+    // recessed frame, then the split card
+    ctx.fillStyle = '#7d5200'; rr(ctx, c.x - 4, c.y - 4, c.w + 8, c.h + 8, 12); ctx.fill();
+    ctx.fillStyle = COL.ink; rr(ctx, c.x - 3, c.y - 2.5, c.w + 7, c.h + 7, 11); ctx.fill();
+    half(c, i, shown[i], true, 1);
+    half(c, i, q < 1 ? flipFrom[i] : shown[i], false, 1);
+    if (q < .5) half(c, i, flipFrom[i], true, 1 - q * 2);
+    else if (q < 1) half(c, i, shown[i], false, q * 2 - 1);
+    ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillRect(c.x, c.y + c.h / 2 - .75, c.w, 1.5);
+    ctx.font = `700 15px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = COL.ink; ctx.fillText(n[i], c.lx, c.ly);
+  }
+}
+function half(c, team, num, top, k) {
+  if (k <= 0) return;
+  const mid = c.y + c.h / 2;
+  ctx.save(); ctx.translate(0, mid); ctx.scale(1, k); ctx.translate(0, -mid);
+  ctx.beginPath(); ctx.roundRect(c.x, top ? c.y : mid, c.w, c.h / 2, top ? [8, 8, 0, 0] : [0, 0, 8, 8]); ctx.clip();
+  ctx.fillStyle = TEAM[team]; ctx.fillRect(c.x, c.y, c.w, c.h);
+  if (!top) { ctx.fillStyle = 'rgba(0,0,0,.12)'; ctx.fillRect(c.x, mid, c.w, c.h / 2); }
+  ctx.font = `italic 800 ${Math.round(c.h * .84)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  const m = ctx.measureText(String(num));
+  ctx.fillStyle = '#fff';
+  ctx.fillText(num, c.x + c.w / 2, mid + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
+  ctx.restore();
+}
+
+/* ---------- sound: everything synthesised ---------- */
+let ac = null, master, noiseBuf, blower;
+function wakeAudio() {                 // only ever called from a click or key press on a control
+  if (!settings.sound) return;
+  try {
+    if (!ac) {
+      ac = new (window.AudioContext || window.webkitAudioContext)();
+      master = ac.createDynamicsCompressor(); master.connect(ac.destination);
+      noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+      const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      // the table's blower
+      const src = ac.createBufferSource(), lp = ac.createBiquadFilter(); blower = ac.createGain();
+      src.buffer = noiseBuf; src.loop = true; lp.type = 'lowpass'; lp.frequency.value = 420; blower.gain.value = 0;
+      src.connect(lp).connect(blower).connect(master); src.start();
+    }
+    if (ac.state !== 'running') ac.resume();
+  } catch (e) { ac = null; }
+}
+const audible = () => ac && settings.sound && ac.state === 'running';
+function tone(type, f0, f1, dur, vol, when = 0) {
+  if (!audible()) return;
+  const t = ac.currentTime + when, o = ac.createOscillator(), v = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  v.gain.setValueAtTime(0.0001, t); v.gain.exponentialRampToValueAtTime(vol, t + .004); v.gain.exponentialRampToValueAtTime(.0001, t + dur);
+  o.connect(v).connect(master); o.start(t); o.stop(t + dur + .02);
+}
+function noise(freq, q, dur, vol, when = 0) {
+  if (!audible()) return;
+  const t = ac.currentTime + when, src = ac.createBufferSource(), f = ac.createBiquadFilter(), v = ac.createGain();
+  src.buffer = noiseBuf; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q;
+  v.gain.setValueAtTime(vol, t); v.gain.exponentialRampToValueAtTime(.0001, t + dur);
+  src.connect(f).connect(v).connect(master); src.start(t, Math.random() * .5, dur + .02);
+}
+let lastHit = 0;
+function gate() { const n = performance.now(); if (n - lastHit < 28) return false; lastHit = n; return true; }
+const sfx = {
+  mallet(k, pl) { if (!gate()) return; const v = .06 + k * .6; noise(2300 + 900 * k, 1.2, .05, v); tone('triangle', pl ? 560 : 500, 230, .09, v * .8); },
+  wall(k) { if (!gate()) return; const v = .03 + k * .4; noise(1100, 1.4, .06, v); tone('sine', 260, 130, .09, v); },
+  post(k) { const v = .1 + k * .35; tone('square', 1320, 1240, .16, v * .25); tone('sine', 2110, 2050, .28, v * .5); noise(3000, 2, .04, v); },
+  serve() { tone('sine', 420, 640, .09, .1); },
+  click() { noise(1800, 2, .03, .18); tone('triangle', 420, 300, .05, .12); },
+  goal(good) {
+    noise(300, .7, .28, .5); tone('sine', 150, 60, .3, .5);
+    (good ? [523, 659, 784, 1047] : [392, 349, 294]).forEach((f, i) => tone('sawtooth', f, f * .995, .2, .11, .12 + i * .1));
+  },
+  over(good) {
+    (good ? [523, 523, 659, 784, 1047, 1319] : [440, 392, 349, 262]).forEach((f, i) => tone('square', f, f * .995, .26, .08, .25 + i * .14));
+  }
+};
+let hum = -1;
+function setHum() {
+  const v = screen === 'match' && !g.state.paused && settings.sound ? .035 : 0;
+  if (ac && v !== hum) { hum = v; blower.gain.setTargetAtTime(v, ac.currentTime, .15); }
+}
+
+/* ---------- input ---------- */
+const touches = new Map();             // pointerId -> player
+const keys = new Set();
+const KEYMAP = {
+  ArrowUp: [0, 0, -1], ArrowDown: [0, 0, 1], ArrowLeft: [0, -1, 0], ArrowRight: [0, 1, 0],
+  KeyW: [1, 0, -1], KeyS: [1, 0, 1], KeyA: [1, -1, 0], KeyD: [1, 1, 0]
+};
+const kb = [{ on: false }, { on: false }];
+function resetKeys() { keys.clear(); kb[0] = { on: false }; kb[1] = { on: false }; }
+
+const world = e => {
+  const r = playCv.getBoundingClientRect();
+  return { x: (e.clientX - r.left - L.ox) / L.s, y: (e.clientY - r.top - L.oy) / L.s };
+};
+function aim(e, player) {
+  const q = world(e);
+  let y = q.y;
+  if (e.pointerType !== 'mouse') {
+    // sit ahead of the fingertip, easing off near the player's own end so the goal line stays reachable
+    const lead = clamp(46 / L.s, 40, 110), room = player === 0 ? H - y : y;
+    y += (player === 0 ? -1 : 1) * lead * clamp(room / 190, 0, 1);
+  }
+  g.setTarget(player, q.x, y);
+}
+playCv.addEventListener('pointerdown', e => {
+  if (screen !== 'match' || g.state.paused) return;
+  e.preventDefault();
+  if (e.pointerType === 'mouse') { aim(e, 0); return; }
+  const player = settings.mode === 'two' && world(e).y < H / 2 ? 1 : 0;
+  for (const v of touches.values()) if (v === player) return;   // that mallet is already held
+  touches.set(e.pointerId, player);
+  try { playCv.setPointerCapture(e.pointerId); } catch (_) {}
+  aim(e, player);
+});
+addEventListener('pointermove', e => {
+  if (screen !== 'match' || g.state.paused) return;
+  if (e.pointerType === 'mouse') aim(e, 0);
+  else if (touches.has(e.pointerId)) aim(e, touches.get(e.pointerId));
+});
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => touches.delete(e.pointerId));
+playCv.addEventListener('contextmenu', e => e.preventDefault());
+
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const onButton = e.target instanceof HTMLButtonElement;
+  if (KEYMAP[e.code]) {
+    if (screen === 'match' && !g.state.paused) { keys.add(e.code); e.preventDefault(); }
+    return;
+  }
+  if (e.repeat) return;
+  if (e.code === 'KeyM') { toggleSound(); return; }
+  if (e.code === 'KeyP' || e.code === 'Escape' || (e.code === 'Space' && !onButton)) {
+    if (screen === 'match') { e.preventDefault(); wakeAudio(); pause(!g.state.paused); }
+  }
+});
+addEventListener('keyup', e => keys.delete(e.code));
+
+function moveByKeys(dt) {
+  const want = [[0, 0], [0, 0]];
+  for (const k of keys) {
+    const [pl, dx, dy] = KEYMAP[k], p = settings.mode === 'cpu' ? 0 : pl;
+    want[p][0] += dx; want[p][1] += dy;
+  }
+  for (const p of [0, 1]) {
+    const k = kb[p]; let [dx, dy] = want[p]; const n = Math.hypot(dx, dy);
+    if (n) { dx /= n; dy /= n; }
+    if (n && !k.on) { const m = g.state.mallets[p]; Object.assign(k, { on: true, x: m.x, y: m.y, vx: 0, vy: 0 }); }
+    if (!k.on) continue;
+    const ease = 1 - Math.exp(-dt * (n ? 13 : 24)), top = 1150;
+    k.vx += (dx * top - k.vx) * ease; k.vy += (dy * top - k.vy) * ease;
+    k.x = clamp(k.x + k.vx * dt, MALLET_R, W - MALLET_R);
+    k.y = clamp(k.y + k.vy * dt, p ? MALLET_R : H / 2 + MALLET_R, p ? H / 2 - MALLET_R : H - MALLET_R);
+    g.setTarget(p, k.x, k.y);
+    if (!n && Math.hypot(k.vx, k.vy) < 8) k.on = false;   // hand back to the pointer
+  }
+}
+
+/* ---------- screens ---------- */
+function show(name, focus = true) {
+  for (const id of ['menu', 'paused', 'over']) $(id).hidden = id !== name;
+  stage.classList.toggle('live', !name);
+  $('btnPause').disabled = screen !== 'match';
+  const b = { menu: 'btnPlay', paused: 'btnResume', over: 'btnAgain' }[name];
+  if (b && focus) $(b).focus({ preventScroll: true });
+  else if (!name && document.activeElement) document.activeElement.blur();
+}
+function pause(on) {
+  if (screen !== 'match' || g.state.paused === on) return;
+  g.setPaused(on); touches.clear(); resetKeys();
+  if (on) {
+    const n = names(), sc = g.state.score;
+    $('pausedText').textContent = `${n[0]} ${sc[0]}, ${n[1]} ${sc[1]}. First to ${settings.target}.`;
+    show('paused');
+  } else { ramp = .15; show(null); }
+}
+function play() { newGame(); screen = 'match'; g.start(); show(null); }
+function toMenu() { screen = 'menu'; newGame(); show('menu'); }
+function finish() {
+  const w = g.state.winner, sc = g.state.score, title = $('overTitle');
+  screen = 'over';
+  title.textContent = settings.mode === 'cpu' ? (w === 0 ? 'You win!' : 'Computer wins') : (w === 0 ? 'Red wins!' : 'Blue wins!');
+  title.className = w === 0 ? 'red' : 'blue';
+  $('overText').textContent = `${Math.max(...sc)} goals to ${Math.min(...sc)}.`;
+  touches.clear(); resetKeys(); show('over');
+}
+function syncControls() {
+  for (const seg of document.querySelectorAll('.seg'))
+    for (const b of seg.children) b.setAttribute('aria-pressed', String(settings[seg.dataset.set]) === b.dataset.v);
+  $('rowLevel').hidden = settings.mode === 'two';
+  $('how').textContent = settings.mode === 'cpu'
+    ? 'Move your red mallet with the mouse, a finger, or the arrow keys. P pauses.'
+    : 'Touch: one finger each, on your own half. Keys: arrows for red, WASD for blue. P pauses.';
+  $('btnSound').setAttribute('aria-pressed', settings.sound);
+  $('btnSound').querySelector('.on').style.display = settings.sound ? '' : 'none';
+  $('btnSound').querySelector('.offmark').style.display = settings.sound ? 'none' : '';
+}
+function toggleSound() { settings.sound = !settings.sound; save(); syncControls(); wakeAudio(); if (settings.sound) sfx.click(); }
+
+const click = (el, fn) => el.addEventListener('click', e => { wakeAudio(); sfx.click(); fn(e); });
+for (const seg of document.querySelectorAll('.seg')) for (const b of seg.children) click(b, () => {
+  const k = seg.dataset.set; settings[k] = k === 'target' ? +b.dataset.v : b.dataset.v;
+  save(); syncControls(); newGame();
+});
+click($('btnPlay'), play); click($('btnAgain'), play); click($('btnRestart'), play);
+click($('btnResume'), () => pause(false));
+click($('btnPause'), () => pause(!g.state.paused));
+$('btnSound').addEventListener('click', e => { toggleSound(); if (e.detail && screen === 'match' && !g.state.paused) e.currentTarget.blur(); });
+document.querySelectorAll('.toMenu').forEach(b => click(b, toMenu));
+
+addEventListener('blur', () => pause(true));
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(true); });
+
+/* ---------- main loop ---------- */
+let last = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = clamp((now - last) / 1000, 0, .1); last = now;
+  if (!L.s) { layout(); if (!L.s) return; }
+  const st = g.state, running = screen === 'match' && !st.paused;
+  if (running) {
+    ramp = Math.min(1, ramp + dt / .6);
+    moveByKeys(dt);
+    for (const e of g.step(dt * ramp)) onEvent(e);
+    const p = st.puck;
+    if (st.phase === 'play' && p.visible) {
+      const l = trail[trail.length - 1];
+      if (l && Math.hypot(l.x - p.x, l.y - p.y) > 400) trail = [];
+      trail.push({ x: p.x, y: p.y }); if (trail.length > 13) trail.shift();
+    } else trail = [];
+    if (st.phase !== 'goal' && st.phase !== 'over') sink = null;
+  }
+  if (!st.paused) {                      // effects freeze with the match
+    for (const r of rings) r.t += dt; rings = rings.filter(r => r.t < .3);
+    const drag = Math.exp(-dt * 2.6);
+    for (const b of bits) { b.t += dt; b.x += b.vx * dt; b.y += b.vy * dt; b.vx *= drag; b.vy *= drag; b.r += b.vr * dt; }
+    bits = bits.filter(b => b.t < b.life);
+    if (sink) sink.t += dt;
+    if (cheer && (cheer.t += dt) > 1.15) cheer = null;
+    if (shake > 0) {
+      shake = Math.max(0, shake - dt / .35);
+      const a = shake * shake * 6;
+      const tf = shake ? `translate(${Math.sin(now * .09) * a}px,${Math.cos(now * .075) * a}px)` : '';
+      tableCv.style.transform = playCv.style.transform = tf;
+    }
+  }
+  if (running && st.phase === 'over') finish();
+  setHum();
+  draw(dt);
+}
+
+/* ---------- boot, and carry a match across host reloads ---------- */
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => {
+  const s = g.state;
+  return { settings: { ...settings }, screen, score: [...s.score], serveTo: s.serveTo, winner: s.winner };
+});
+let booted = false;
+function start(data) {
+  if (booted) return; booted = true;
+  data = data && typeof data === 'object' ? data : {};
+  try { takeSettings(JSON.parse(localStorage.getItem('airhockey'))); } catch (e) {}
+  takeSettings(data.settings);
+  syncControls(); newGame(); layout();
+  const sc = Array.isArray(data.score) && data.score.length === 2 && data.score.every(n => Number.isInteger(n) && n >= 0) ? data.score : null;
+  if (sc && (data.screen === 'match' || data.screen === 'over')) {
+    screen = 'match'; g.start();
+    const s = g.state; s.score[0] = shown[0] = sc[0]; s.score[1] = shown[1] = sc[1];
+    if (Math.max(...sc) >= settings.target) { s.phase = 'over'; s.winner = sc[0] > sc[1] ? 0 : 1; s.puck.visible = false; finish(); }
+    else pause(true);
+  } else show('menu');
+  new ResizeObserver(layout).observe(stage);
+  requestAnimationFrame(t => { last = t; frame(t); });
+}
+if (hot?.ready) hot.ready(start); else start(hot?.data ?? {});
+})();
+</script>
+</body>
+</html>
